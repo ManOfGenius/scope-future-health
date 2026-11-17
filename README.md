@@ -10,7 +10,7 @@ Submitted to the **Future Health Digital Innovation Challenge 2026 · Population
 
 ## Demo
 
-- [Live prototype](https://claude.ai/artifact/Hw8xXdNgx5Q8cG8BHWvKyp)
+- [Live prototype](https://claude.ai/artifact/Hw8xXdNgx5Q8cG8BHWvKyp). Start with **Try it**: enter or import a test household, see its care gaps and risk with the reasons, approve the invitation, read it in any of seven languages, then record the visit and watch the gaps close. **Evidence** shows the NHANES validation and fairness by group.
 - [3-minute video walkthrough](https://youtu.be/HYKYDbypiS0)
 
 ## Documents
@@ -86,7 +86,7 @@ Outcome simulation (600 people contacted per 90-day cycle, 200 cycles): S.C.O.P.
 
 ## Tests
 
-`make test` runs 39 tests covering clinic and clinician assignment, session timing, capacity, treating-physician continuity, Ramadan and shift-work rules, encounter signing rights and FHIR output, guideline windows, sex-specific rules, immunisation schedule conformance, Thiqa eligibility, genomic ethics for minors, consent-gated cascade, small-cell suppression, invitations free of condition names, role and purpose-of-use enforcement, consent recomputation, revoked invitations after opt-out, audit of refusals, and the rules-only fallback when the model is switched off.
+`make test` runs 40 tests covering clinic and clinician assignment, session timing, capacity, treating-physician continuity, Ramadan and shift-work rules, encounter signing rights and FHIR output, guideline windows, sex-specific rules, immunisation schedule conformance, Thiqa eligibility, genomic ethics for minors, consent-gated cascade, small-cell suppression, invitations free of condition names, role and purpose-of-use enforcement, consent recomputation, revoked invitations after opt-out, audit of refusals, the rules-only fallback when the model is switched off, and parity between the browser port used by *Try it* (`web/sandbox.js`) and the Python engine on all 5,396 comparable synthetic people (same gaps, risks, intervals and priorities).
 
 ## Scalability (single laptop core)
 

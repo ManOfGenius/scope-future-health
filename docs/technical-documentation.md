@@ -260,9 +260,21 @@ With all four tailoring effects halved, S.C.O.P.E still reaches about 1.7 times 
 - UAE PASS and DoH identity sign-in are simulated; the API uses demo tokens.
 - The web prototype is a single page of about 1.2 MB with its data compressed inside; production serves data through the API.
 
+## Hands-on workspace (Try it)
+
+Evaluators and future users can act on data, not only browse it. The *Try it* screen takes a test household typed in a form or imported as JSON (members, ages, visits, vaccines, results, insurance, language, data choices). In the browser it runs the same guideline rules and models as the engine (`web/sandbox.js`, checked against `engine/engine.py` by `tests/test_sandbox_parity.py`) and shows:
+
+1. Each open care gap, with its status, the rule that raised it, the source document and the next step. Items raised by the model (diabetes prevention, priority developmental surveillance) are labelled as such and need clinician confirmation.
+2. The calibrated risk with its 90% bootstrap interval, the factors that move it, the confidence label, the household priority and the rank this household would take on the current worklist.
+3. A suggested action that a named person must approve, hold or refuse, with a reason. Nothing is sent without that approval.
+4. The invitation in the chosen language among seven: a WhatsApp notice with no health content, and the full message and planned checks inside the UAE PASS mini-app, with the time chosen around school, shift work, Ramadan and holidays.
+5. The visit: the clinician records an outcome for each item and signs. Gaps are never ticked off by hand: the record changes (a date, a dose, a score, a result), the rules run again, and an item closes only when the record satisfies the guideline. A new result can open a new item, for example a positive M-CHAT-R opening a referral. The signed encounter is shown as a pseudonymous FHIR R4 transaction.
+
+Every step is written to an on-screen audit trail with role and purpose of use. Imported files are size-limited and every field is validated against allowed values. Nothing typed is sent or stored, and a reload clears it. The *Evidence* screen shows the NHANES external validation (AUC with 95% intervals, prevalence by score decile, AUC by race and ethnicity group) next to the simulated fairness audit for Abu Dhabi.
+
 ## Testing, reproducibility and performance
 
-One command regenerates the population, runs the engine, builds the web app and runs 39 automated tests in about ten seconds, with identical results on every run.
+One command regenerates the population, runs the engine, builds the web app and runs 40 automated tests in about ten seconds, with identical results on every run.
 
 ```
 pip install -r requirements.txt
@@ -277,6 +289,7 @@ make bench    # scale benchmark
 | `tests/test_privacy.py` (7) | No adult-onset genomic findings for minors; genomic data only with consent; cascade only from a consenting index; small cells suppressed; no condition named in any invitation; withdrawn outreach means zero priority |
 | `tests/test_scheduling.py` (9) | Clinic in the household's district; clinician role and clinic match; one session per household; treating-physician continuity of at least 90%; capacity never exceeded; times inside sessions; holidays avoided and Ramadan evening-only; shift workers on Friday or weekend; Saturday only at Saturday clinics |
 | `tests/test_api.py` (15) | FHIR shapes; token and purpose checks; analyst limits; family scope; immunisation as ImmunizationRecommendation; consent withdrawal removes relatives' cascade; adults cannot change each other's choices; parents can change a minor's; opt-out revokes the invitation; every refusal audited; appointments in the family plan; only booked or covering clinicians sign; signing writes LOINC Observations, Conditions and ServiceRequests and closes items |
+| `tests/test_sandbox_parity.py` (1) | The browser port behind *Try it* gives the engine's exact gaps (rule, status, days), risk and 90% interval, attendance probability, priority and confidence for all 5,396 synthetic people without a genomic cascade item |
 | `tests/e2e/browser_flow.py` | Every screen in light, dark and phone widths with no horizontal overflow and no console errors; the WhatsApp, mini-app and clinician flows |
 
 **Performance on one laptop core:** scoring 3.8 million people takes 0.07 seconds; the full consent-aware evaluation takes about 10 microseconds per person, under a minute for the whole emirate; a family-plan API call returns in 0.4 milliseconds at the 95th percentile, in process.

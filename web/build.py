@@ -29,6 +29,10 @@ def doc(md_path):
 D = ROOT / "docs"
 docs = {"business": doc(D / "business-case.md"), "technical": doc(D / "technical-documentation.md")} if (D / "business-case.md").exists() else None
 tpl = tpl.replace("/*__DOCS__*/null", json.dumps(docs).replace("</", "<\\/"))
+# the "Try it" workspace and the Evidence view (sandbox.js), plus the NHANES external-validation results
+tpl = tpl.replace("/*__SANDBOX__*/", (W / "sandbox.js").read_text(encoding="utf-8"))
+nh = ROOT / "validation" / "nhanes_results.json"
+tpl = tpl.replace("/*__NHANES__*/null", nh.read_text() if nh.exists() else "null")
 out = tpl.replace("__LOGO_BIG__", b64(W / "emblem_520.png", 340)).replace("__LOGO_SMALL__", b64(W / "emblem_180.png", 120)).replace("/*__DATA__*/", data)
 (W / "dist").mkdir(exist_ok=True)
 (W / "dist" / "scope.html").write_text(out)

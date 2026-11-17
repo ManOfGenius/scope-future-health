@@ -3,7 +3,7 @@ from playwright.async_api import async_playwright
 URL = "file://" + str(__import__("pathlib").Path(__file__).resolve().parents[2] / "web/dist/scope.html") + ""
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        b = await p.chromium.launch(**({"executable_path": "/usr/bin/google-chrome", "args": ["--no-sandbox"]} if __import__("os").path.exists("/usr/bin/google-chrome") else {}))
         errs = []
         for scheme, w, h in (("light", 1360, 900), ("dark", 1360, 900), ("dark", 400, 860)):
             ctx = await b.new_context(viewport={"width": w, "height": h}, color_scheme=scheme)
@@ -11,7 +11,7 @@ async def main():
             pg.on("console", lambda m: errs.append(f"{m.type}: {m.text}") if m.type == "error" and "TUNNEL" not in m.text else None)
             pg.on("pageerror", lambda e: errs.append(f"pageerror: {e}"))
             await pg.goto(URL, wait_until="domcontentloaded"); await pg.wait_for_selector("html[data-ready]"); await pg.wait_for_timeout(300)
-            for v in ("home", "overview", "worklist", "family", "family-app", "safeguards", "outcomes", "governance", "docs", "docs-technical"):
+            for v in ("home", "try", "evidence", "overview", "worklist", "family", "family-app", "safeguards", "outcomes", "governance", "docs", "docs-technical"):
                 await pg.evaluate(f"location.hash='{v}'"); await pg.wait_for_timeout(250)
                 if await pg.evaluate("document.documentElement.scrollWidth > innerWidth + 1"): errs.append(f"overflow {v} {w}")
                 if v in ("home", "family-app"): await pg.screenshot(path=f"/tmp/scope-shots-s-{v}-{scheme}-{w}.png", full_page=True)
@@ -62,6 +62,29 @@ async def main():
                 await pg.screenshot(path="/tmp/scope-shots-s-fallback.png")
                 await pg.evaluate("location.hash='safeguards'"); await pg.wait_for_timeout(200)
                 await pg.click("#sg-gate"); await pg.wait_for_timeout(150)
+                # Try it: a user acts on data. Example household -> person approves -> family confirms in Tagalog -> visit closes the gaps
+                await pg.evaluate("location.hash='try'"); await pg.wait_for_timeout(300)
+                await pg.select_option("#tr-example", "toddler"); await pg.wait_for_timeout(200)
+                gaps0 = await pg.evaluate("__scope.sbEval(__scope.TRY.hh, __scope.TRY.members).members.reduce((s, r) => s + r.gaps.length, 0)")
+                ref = await pg.evaluate("__scope.sbEval(__scope.TRY.hh, __scope.TRY.members).members[1].gaps.some(g => g.rule === 'WCV-MCHAT-REF')")
+                await pg.fill('[data-m="0"][data-k="first"]', "Test"); await pg.wait_for_timeout(400)   # typing recalculates
+                await pg.click("#tr-approve"); await pg.wait_for_timeout(150)
+                notice = await pg.inner_text("#tr-inv .phone")
+                tl_ok = "ADPHC Family Health" in notice and "Buksan" in notice and "M-CHAT" not in notice   # Tagalog, content-free
+                await pg.click('[data-tr-r="0"]'); await pg.wait_for_timeout(150)
+                sels = pg.locator(".tr-out"); n = await sels.count()
+                for i in range(n):
+                    opts = await sels.nth(i).locator("option").all_text_contents()
+                    await sels.nth(i).select_option("Referred" if "Referred" in opts else "Completed")
+                await pg.check("#tr-attest"); await pg.click("#tr-sign"); await pg.wait_for_timeout(300)
+                gaps1 = await pg.evaluate("__scope.sbEval(__scope.TRY.hh, __scope.TRY.members).members.reduce((s, r) => s + r.gaps.length, 0)")
+                fhir = await pg.evaluate("!!document.querySelector('#tr-visit pre') && document.querySelector('#tr-visit pre').textContent.includes('Encounter')")
+                # import: a malformed file is refused, a valid one is cleaned and loaded
+                bad = await pg.evaluate("(() => { try { __scope.cleanImport({members: []}); return false } catch (e) { return true } })()")
+                good = await pg.evaluate("__scope.cleanImport({household: {insurance: 'Basic', lang: 'Klingon'}, members: [{first: '<b>x</b>', age: 50}]}).hh.lang === 'English'")
+                print("try-it: gaps", gaps0, "->", gaps1, "M-CHAT referral flagged:", ref, "Tagalog content-free notice:", tl_ok, "FHIR:", fhir, "import guards:", bad and good)
+                if not (gaps0 > 0 and gaps1 < gaps0 and ref and tl_ok and fhir and bad and good): errs.append("try-it flow")
+                await pg.screenshot(path="/tmp/scope-shots-s-try-after.png", full_page=True)
             await ctx.close()
         await b.close()
         print("ERRORS:", errs)

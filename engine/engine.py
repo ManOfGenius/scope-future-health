@@ -823,7 +823,10 @@ def slim(p):
     o["truth"] = {"high_risk": bool(true_high_risk(p))}  # for evaluation views only (synthetic)
     return o
 
-def strip_boot(m): return {k: v for k, v in m.items() if k != "boot_coef"} | {"labels": [LABEL[f] for f in m["features"]]}
+def strip_boot(m):
+    # bootstrap refits ship rounded, so the browser can give a 90% interval for a household typed in by a user
+    return {k: v for k, v in m.items() if k != "boot_coef"} | {"labels": [LABEL[f] for f in m["features"]],
+                                                               "boot": [[round(c, 4) for c in b] for b in m["boot_coef"]]}
 
 counts = collections.Counter(g["rule"] for p in people for g in p["gaps"])
 summary = {
@@ -862,7 +865,9 @@ OUT = {"version": GUIDELINE_VERSION, "today": D["today"], "summary": summary, "v
        "households": hh_out, "people": {p["id"]: slim(p) for p in people},
        "simulation": SIM, "audit": AUDIT, "alerts": alerts, "community": community,
        "calendar": CALENDAR_2026_27, "rules": {"child": CHILD_RULES, "adult": ADULT_RULES, "risk": RISK_PATHWAYS,
-                                               "wcv_ages": WCV_AGES_MONTHS},
+                                               "wcv_ages": WCV_AGES_MONTHS, "wcv_grace": WCV_GRACE_MONTHS,
+                                               "vax": VAX_SCHEDULE, "vax_grace": VAX_GRACE_M, "vax_source": VAX_SOURCE,
+                                               "school_source": SCHOOL_SOURCE},
        "small_cell": SMALL_CELL_THRESHOLD, "gap_meta": GAP_META, "gap_weight": GAP_WEIGHT,
        "clinics": CLINICS, "clinicians": CLINICIANS, "appointments": APPTS, "purposes": PURPOSES, "rule_purpose": RULE_PURPOSE}
 # compact encoding: feature vectors as arrays (model feature order), factor labels as label-table indices
