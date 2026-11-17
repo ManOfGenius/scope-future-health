@@ -403,7 +403,9 @@ function trFindings(ev) {
     : !open ? ["Nothing to do", "No guideline item is due and no risk-based pathway applies."]
     : anyLow ? ["Review before contact", "Some data are missing, so confidence is low. A nurse should check the record or call the family before any message is sent."]
     : ["Invite to one Family Health Day", `${open} item${open > 1 ? "s" : ""} for ${ev.members.filter(r => r.gaps.length).length} people, booked together.`];
-  const barriers = [...new Set(ev.members.flatMap(r => r.barriers.map(b => b[0])))].slice(0, 3);
+  const BAR = {"Preferred language not Arabic/English": "a language other than Arabic or English", "Distance to clinic": "distance to the clinic", "Shift work": "shift work",
+    "Previous missed appointments": "missed appointments before", "Child visit": "young children to bring along", "Social data not shared": "no home or work context shared, so timing is a guess"};
+  const barriers = [...new Set(ev.members.flatMap(r => r.barriers.map(b => BAR[b[0]] || b[0])))].slice(0, 3);
   return `
   <div class="panel" style="display:grid;gap:14px">
     <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:end"><h3 style="margin:0">2 · What S.C.O.P.E finds, and why</h3><span class="tiny muted">Recalculated as you type · nothing leaves this page</span></div>
@@ -412,7 +414,7 @@ function trFindings(ev) {
       <div class="kpi"><span class="v num">${open}</span><span class="l">open care gaps in the household</span></div>
       <div class="kpi"><span class="v num">${ev.priority.toFixed(1)}</span><span class="l">priority score (need × risk × barrier)</span></div>
       <div class="kpi"><span class="v num">${h.consent.outreach && open ? "#" + fmt(rk.rank) : "–"}</span><span class="l">${h.consent.outreach && open ? `of ${fmt(rk.of)} households on this cycle's worklist${rk.rank <= rk.capacity ? ", inside the outreach budget" : ", below the cut for this cycle"}` : "not ranked"}</span></div></div>
-    ${barriers.length && h.consent.outreach && open ? `<p class="small"><b>What may stop them coming:</b> ${barriers.map(esc).join("; ")}. The invitation adapts to this.</p>` : ""}
+    ${barriers.length && h.consent.outreach && open ? `<p class="small"><b>What may stop them coming:</b> ${barriers.map(esc).join("; ")}. The invitation and the time slot adapt to this.</p>` : ""}
     ${ev.members.map(r => `<div class="member">
       <div class="mhead"><span class="nm">${esc(r.p.first || "Member")}</span><span class="small muted">${esc(ROLE[r.p.role] || r.p.role)} · ${ageTxt(r.p.age)} · chance of attending a standard invitation ${pct(r.p_attend)}</span></div>
       ${r.gaps.length ? `<ul class="gaps">${r.gaps.map(g => `<li>${chip(g.status)}<span><b>${esc(g.item)}</b>${gapWhen(g)}</span>

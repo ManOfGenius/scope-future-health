@@ -11,7 +11,7 @@ Submitted to the **Future Health Digital Innovation Challenge 2026 · Population
 ## Demo
 
 - [Live prototype](https://claude.ai/artifact/Hw8xXdNgx5Q8cG8BHWvKyp). Start with **Try it**: enter or import a test household, see its care gaps and risk with the reasons, approve the invitation, read it in any of seven languages, then record the visit and watch the gaps close. **Evidence** shows the NHANES validation and fairness by group.
-- [3-minute video walkthrough](https://youtu.be/HYKYDbypiS0)
+- [3-minute video walkthrough](https://youtu.be/G9303CmuVwc)
 
 ## Documents
 
