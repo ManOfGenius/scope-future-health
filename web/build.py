@@ -30,10 +30,17 @@ D = ROOT / "docs"
 docs = {"business": doc(D / "business-case.md"), "technical": doc(D / "technical-documentation.md")} if (D / "business-case.md").exists() else None
 tpl = tpl.replace("/*__DOCS__*/null", json.dumps(docs).replace("</", "<\\/"))
 # the "Try it" workspace and the Evidence view (sandbox.js), plus the NHANES external-validation results
-tpl = tpl.replace("/*__SANDBOX__*/", (W / "sandbox.js").read_text(encoding="utf-8"))
+import os
+EDITION = os.environ.get("EDITION", "adphc")
+crm = (W / "crm_block.js").read_text(encoding="utf-8").replace('/*__EDITION__*/"adphc"', json.dumps(EDITION))
+ckm, ckr = ROOT / "data" / "ckd_model.json", ROOT / "validation" / "ckd_results.json"
+crm = crm.replace("/*__CKD_MODEL__*/null", ckm.read_text() if ckm.exists() else "null").replace("/*__CKD_RESULTS__*/null", ckr.read_text() if ckr.exists() else "null")
+if ckm.exists() and json.loads(ckm.read_text()).get("cut"): crm = crm.replace("/*__CKD_CUT__*/0.2", str(json.loads(ckm.read_text())["cut"]))
+tpl = tpl.replace("/*__SANDBOX__*/", crm + "\n" + (W / "sandbox.js").read_text(encoding="utf-8"))
 nh = ROOT / "validation" / "nhanes_results.json"
 tpl = tpl.replace("/*__NHANES__*/null", nh.read_text() if nh.exists() else "null")
 out = tpl.replace("__LOGO_BIG__", b64(W / "emblem_520.png", 340)).replace("__LOGO_SMALL__", b64(W / "emblem_180.png", 120)).replace("/*__DATA__*/", data)
 (W / "dist").mkdir(exist_ok=True)
-(W / "dist" / "scope.html").write_text(out)
-print("web/dist/scope.html", round(len(out) / 1e6, 2), "MB")
+name = "scope-crm.html" if EDITION == "crm" else "scope.html"
+(W / "dist" / name).write_text(out)
+print("web/dist/" + name, round(len(out) / 1e6, 2), "MB")

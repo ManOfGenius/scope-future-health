@@ -291,6 +291,11 @@ dl.kv dt{color:var(--muted)} dl.kv dd{margin:0}
 .cvf{display:grid;gap:4px;font-size:.84rem} .cvf input[type=number],.cvf select{width:100%}
 .cvf input[type=number]{background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit;color:var(--ink)}
 .cvcheck{display:flex;gap:8px;align-items:flex-start} .cvcheck input{margin-top:3px}
+/* kidney heat map (CRM edition) */
+.kheat{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:3px;max-width:420px;font-size:.72rem;align-items:center}
+.kheat b{font-weight:600;color:var(--ink-2);white-space:nowrap}
+.kheat i{display:block;height:20px;border-radius:4px;opacity:.55}
+.kheat i.on{opacity:1;outline:3px solid var(--ink);outline-offset:1px}
 /* try it */
 .tr-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:22px;align-items:start}
 @media (max-width:1000px){.tr-grid{grid-template-columns:1fr}}
@@ -324,7 +329,7 @@ dl.kv dt{color:var(--muted)} dl.kv dd{margin:0}
 
 <header class="top">
   <div class="wrap bar">
-    <a class="brand" href="#home" aria-label="S.C.O.P.E home"><img src="__LOGO_SMALL__" alt=""><b>S.C.O.P.E</b><span class="tag">Prevention intelligence · Abu Dhabi</span></a>
+    <a class="brand" href="#home" aria-label="S.C.O.P.E home"><img src="__LOGO_SMALL__" alt=""><b>S.C.O.P.E</b><span class="tag" id="brand-tag">Prevention intelligence · Abu Dhabi</span></a>
     <span class="synth" title="All records are synthetic. No real patient data is used.">Synthetic population · demo</span>
     <button class="themebtn" id="themebtn" type="button"></button>
     <nav class="tabs" aria-label="Sections">
@@ -1669,7 +1674,7 @@ function renderDocs() {
 }
 /*__SANDBOX__*/
 
-const VIEWS = {home: renderHome, try: renderTry, evidence: renderEvidence, overview: renderOverview, worklist: renderWorklist, family: renderFamily, familyapp: renderFamilyApp, clinic: renderClinician, safeguards: renderSafeguards, outcomes: renderOutcomes, governance: renderGovernance, docs: renderDocs};
+const VIEWS = {home: CRM ? renderHomeCRM : renderHome, try: renderTry, evidence: renderEvidence, overview: renderOverview, worklist: renderWorklist, family: renderFamily, familyapp: renderFamilyApp, clinic: renderClinician, safeguards: renderSafeguards, outcomes: renderOutcomes, governance: renderGovernance, docs: renderDocs};
 function route() {
   let h = (location.hash || "#home").slice(1);
   if (h === "family-app") h = "familyapp";

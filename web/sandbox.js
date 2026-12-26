@@ -93,7 +93,7 @@ function sbFeatures(kind, p, hh, c) {
       family_data_not_shared: +!fam};
   }
   const soc = !!c.social;
-  return {non_arabic_english_language: +!["Arabic", "English"].includes(hh.lang), distance_per10km: soc ? hh.dist_km / 10 : 0.8,
+  return {non_arabic_english_language: CRM ? +!!hh.interpreter : +!["Arabic", "English"].includes(hh.lang), distance_per10km: soc ? hh.dist_km / 10 : 0.8,
     shift_work: +(soc && !!hh.shift_work), prior_no_shows: Math.min(p.noshow_hist || 0, 4), is_child: +(p.age < 7), social_data_not_shared: +!soc};
 }
 function perc(sorted, q) { const pos = (sorted.length - 1) * q / 100, lo = Math.floor(pos), hi = Math.ceil(pos); return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo); }
@@ -113,7 +113,7 @@ function sbOffset(p, hh) {
 // One person, as the engine scores them: rules first, then the model may add a risk-based pathway, then priority.
 function sbPerson(p0, hh) {
   const p = {...p0}, c = {genomic: false, family_link: true, social: true, outreach: true, ...(hh.consent || {}), ...(p0.consent || {})};
-  const gaps = (p.age < 18 ? sbChildGaps(p) : sbAdultGaps(p, hh)).filter(g => !(p.declined || []).includes(g.rule));
+  const gaps = (p.age < 18 ? sbChildGaps(p) : CRM ? sbCrmGaps(p) : sbAdultGaps(p, hh)).filter(g => !(p.declined || []).includes(g.rule));
   let score = null;
   const kind = p.age >= 18 ? "adult" : p.age >= 0.5 && p.age < 7 ? "child" : null;
   if (kind) {
@@ -121,23 +121,30 @@ function sbPerson(p0, hh) {
     score = {model: kind, risk: pr.risk, lo: pr.lo, hi: pr.hi, rr: Math.round(pr.risk / m.prevalence * 100) / 100,   // rounded as in the engine
       factors: pr.contrib.filter(t => Math.abs(t[1]) > .05).slice(0, 4), all: pr.contrib};
   }
+  const kscore = CRM ? ckdScore(p) : null;
   const eng = sbPredict(M.engage, sbFeatures("engage", p, hh, c));
   const pe = eng.risk, barriers = eng.contrib.filter(t => t[1] < -.05).slice(0, 3);
-  const dom = p.age >= 18 ? [p.hba1c != null, !!(c.genomic && p.genomic_available), !!c.family_link, !!c.social, !!(p.last_ifhas && p.last_ifhas !== "never" || p.last_employer_check && p.last_employer_check !== "never")]
+  const dom = CRM && p.age >= 18 ? [p.hba1c != null, dsOf(p.last_kidney_test) != null, p.sbp != null, !!c.family_link, !!c.social]
+    : p.age >= 18 ? [p.hba1c != null, !!(c.genomic && p.genomic_available), !!c.family_link, !!c.social, !!(p.last_ifhas && p.last_ifhas !== "never" || p.last_employer_check && p.last_employer_check !== "never")]
     : [!!(p.wcv_attended || []).length, !!(c.genomic && p.genomic_available), !!c.family_link, !!c.social, (p.mchat18 != null || p.mchat24 != null || p.age < 1.5)];
   const comp = dom.filter(Boolean).length / dom.length, width = score ? score.hi - score.lo : 0;
   let confidence = comp < .4 ? "insufficient data" : comp >= .8 && width < .12 ? "high" : comp >= .6 ? "medium" : "low";
   const useModel = score && MODEL_GATE.ok;
-  if (useModel && p.age >= 18 && p.age <= 75 && !p.t2d_known && score.rr >= 2.2 && hh.insurance === "Thiqa" && !p.dpp_referred && !(p.declined || []).includes("DPP"))
+  if (useModel && p.age >= 18 && p.age <= 75 && !p.t2d_known && score.rr >= 2.2 && (CRM || hh.insurance === "Thiqa") && !p.dpp_referred && !(p.declined || []).includes("DPP"))
     gaps.push({rule: "DPP", item: "Diabetes prevention programme (confirm with HbA1c)", status: "risk-based", days: 0, source: "Population prioritisation — clinician confirms", fromModel: true});
   if (useModel && score.model === "child" && score.rr >= 2.0 && p.age < 6 && !p.dev_review_done && !(p.declined || []).includes("DEV-PRIORITY"))
     gaps.push({rule: "DEV-PRIORITY", item: "Priority developmental surveillance at next WCV", status: "risk-based", days: 0, source: "WCV §3 Development (warning signs, Appendix 6)", fromModel: true});
+  if (CRM && kscore && MODEL_GATE.ok && !crmRiskGroup(p) && kscore.risk >= CKD_CUT && !gaps.some(g => g.rule.startsWith("CKD")) && !p.ckd_risk_done
+      && (dsOf(p.last_kidney_test) == null || dsOf(p.last_kidney_test) > 365) && !(p.declined || []).includes("CKD-RISK"))
+    gaps.push({rule: "CKD-RISK", item: "Kidney check (eGFR and UACR) advised by the risk model: outside the guideline's risk groups", status: "risk-based", days: 0, source: CRM_SRC.risk, fromModel: true,
+      followup: "Abnormal result: repeat within 3 months to confirm"});
   if (score && !MODEL_GATE.ok) confidence = "rules only";
-  const need = gaps.reduce((s, g) => s + (D.gap_weight[g.rule] || 1) * (g.status === "overdue" ? 1.3 : 1), 0);
+  const need = gaps.reduce((s, g) => s + ((CRM && CRM_W[g.rule]) || D.gap_weight[g.rule] || 1) * (g.status === "overdue" ? 1.3 : 1), 0);
   let rr = useModel ? Math.min(score.rr, 4) : 1;
   if (gaps.some(g => g.rule === "WCV-MCHAT-REF")) rr = Math.max(rr, 3);
+  if (CRM && kscore && MODEL_GATE.ok) rr = Math.max(rr, Math.min(kscore.rr, 4));
   const parts = [need, .5 + .5 * rr, .6 + (1 - pe)];
-  return {p, c, gaps, score, p_attend: pe, barriers, completeness: comp, confidence, priority: c.outreach ? parts[0] * parts[1] * parts[2] : 0, parts};
+  return {p, c, gaps, score, kscore, p_attend: pe, barriers, completeness: comp, confidence, priority: c.outreach ? parts[0] * parts[1] * parts[2] : 0, parts};
 }
 function sbEval(hh, members) { const res = members.map(p => sbPerson(p, hh)); return {members: res, priority: res.reduce((s, r) => s + r.priority, 0)}; }
 
@@ -167,6 +174,7 @@ const ROLES = ["father", "mother", "grandmother", "grandfather", "child", "self"
 const HH_DEFAULT = {label: "Test household", region: "Abu Dhabi City", insurance: "Thiqa", lang: "Arabic", group: "Emirati", dist_km: 10, shift_work: false, consang: false, housing: "apartment",
   consent: {family_link: true, social: true, outreach: true}};
 function newMember(kind) {
+  if (CRM && kind !== "child") return crmNewAdult();
   if (kind === "child") return {first: "Child", role: "child", sex: "F", age: 1.5, wcv_attended: RK.wcv_ages.filter(v => v <= 18), vax_missing: [], mchat18: null, mchat24: null, cbc_done: false, hb: null, noshow_hist: 0};
   return {first: "Adult", role: "self", sex: "F", age: 40, bmi: 27, htn: false, t2d_known: false, famhx_t2d_reported: false, hba1c: null, smoke: "none", active: true, noshow_hist: 0, last_ifhas: "never"};
 }
@@ -177,8 +185,8 @@ function cleanImport(o) {
   if (o.members.length < 1 || o.members.length > 12) throw new Error("A test household has 1 to 12 members.");
   const h = {...HH_DEFAULT, ...(o.household || {})};
   const pick = (v, list, d) => list.includes(v) ? v : d;
-  const hh = {label: String(h.label || "Imported household").slice(0, 60), region: pick(h.region, ["Abu Dhabi City", "Al Ain", "Al Dhafra"], "Abu Dhabi City"),
-    insurance: pick(h.insurance, ["Thiqa", "Enhanced", "Basic"], "Thiqa"), lang: pick(h.lang, Object.keys(LANGS), "English"),
+  const hh = {label: String(h.label || "Imported household").slice(0, 60), clinic: String(h.clinic || "Family Health Centre (demo)").slice(0, 60), region: pick(h.region, ["Abu Dhabi City", "Al Ain", "Al Dhafra"], "Abu Dhabi City"),
+    insurance: pick(h.insurance, ["Thiqa", "Enhanced", "Basic"], "Thiqa"), lang: pick(h.lang, Object.keys(CRM ? CRM_LANGS : LANGS), "English"),
     group: pick(h.group, ["Emirati", "Arab expat", "South Asian", "Filipino", "Western/other"], "Western/other"), dist_km: Math.min(200, Math.max(0, +h.dist_km || 0)),
     shift_work: !!h.shift_work, consang: !!h.consang, housing: pick(h.housing, ["villa", "apartment", "labour accommodation"], "apartment"),
     consent: {family_link: (h.consent || {}).family_link !== false, social: (h.consent || {}).social !== false, outreach: (h.consent || {}).outreach !== false}};
@@ -191,7 +199,9 @@ function cleanImport(o) {
       mchat_referral_done: !!m.mchat_referral_done, cbc_done: !!m.cbc_done, hb: num(m.hb, 3, 20), anaemia_evaluated: !!m.anaemia_evaluated, preterm: !!m.preterm,
       famhx_dev: !!m.famhx_dev, screen_time_high: !!m.screen_time_high, last_school_exam: last(m.last_school_exam)});
     else Object.assign(x, {bmi: num(m.bmi, 12, 70) ?? 27, htn: !!m.htn, t2d_known: !!m.t2d_known, famhx_t2d_reported: !!m.famhx_t2d_reported, hba1c: num(m.hba1c, 3, 20),
-      smoke: pick(m.smoke, ["none", "cigarette", "shisha", "medwakh"], "none"), active: m.active !== false, last_employer_check: last(m.last_employer_check) === "never" ? null : last(m.last_employer_check),
+      smoke: pick(m.smoke, ["none", "cigarette", "shisha", "medwakh"], "none"), active: m.active !== false,
+      sbp: num(m.sbp, 70, 260), bp_med: !!m.bp_med, prediabetes_told: !!m.prediabetes_told, cvd: !!m.cvd, hf: !!m.hf, egfr: num(m.egfr, 3, 150), uacr: num(m.uacr, 0, 5000),
+      ckd_confirmed: !!m.ckd_confirmed, last_kidney_test: last(m.last_kidney_test), last_employer_check: last(m.last_employer_check) === "never" ? null : last(m.last_employer_check),
       ...Object.fromEntries(Object.values(ADULT_KEY).map(k => [k, last(m[k])]))});
     return x;
   });
@@ -231,6 +241,7 @@ const LIDX7 = {en: 0, ar: 1, ur: 2, hi: 3, ml: 4, fil: 5, bn: 6};
 const PLANNED = {en: "Checks planned", ar: "الفحوصات المخططة", ur: "منصوبہ بند معائنے", hi: "निर्धारित जाँचें", ml: "നിശ്ചയിച്ച പരിശോധനകൾ", fil: "Mga nakaplanong pagsusuri", bn: "পরিকল্পিত পরীক্ষাসমূহ"};
 
 function trAudience(hh, members, ev) {
+  if (CRM) return members.filter(m => m.age >= 0).length > 1 ? "parent" : "adult";
   if (hh.housing === "labour accommodation" || ev.members.every(r => r.gaps.every(g => g.rule === "PATHWAY-GAP"))) return "community";
   if (hh.group === "Emirati" && members.some(m => m.role.startsWith("grand"))) return "elder";
   return members.some(m => m.age < 18) ? "parent" : "adult";
@@ -239,7 +250,9 @@ function trContact(members) {
   const by = r => members.find(m => m.role === r && m.age >= 18);
   return (members.some(m => m.age < 18) && by("mother")) || by("self") || by("father") || by("grandmother") || by("grandfather") || members.find(m => m.age >= 18) || members[0];
 }
-function trClinic(hh) { return D.clinics.find(c => c.region === hh.region) || D.clinics[0]; }
+const CRM_STAFF = [{id: "crm-1", name: "Family physician (demo)", role: "Family medicine", languages: ["English", "Türkçe", "Français"]}, {id: "crm-2", name: "Practice nurse (demo)", role: "Nurse", languages: ["English", "Türkçe"]}];
+function trClinic(hh) { if (CRM) return {name: hh.clinic || "Family Health Centre (demo)", staff: CRM_STAFF.map(c => c.id)}; return D.clinics.find(c => c.region === hh.region) || D.clinics[0]; }
+const staffOf = id => CRM ? CRM_STAFF.find(c => c.id === id) : CLIN[id];
 function trSlot(hh, members, shift = 0) {
   // first weekday at least 5 days out, not in an "avoid" period; time chosen around work, school and Ramadan
   const real = new Date().toISOString().slice(0, 10), start = real > TODAY ? real : TODAY;
@@ -264,8 +277,9 @@ function trSlot(hh, members, shift = 0) {
 
 /* ---------- state ---------- */
 const TRY = {hh: null, members: [], example: "family", decision: null, holdReason: "", lang: null, reply: null, slotShift: 0, signed: null, outcomes: {}, measures: {}, clin: null, attest: false, log: [], err: "", importOpen: false};
+const EXAMPLES = () => CRM ? CRM_EXAMPLES : TRY_EXAMPLES;
 function trLoad(key) {
-  const ex = TRY_EXAMPLES[key];
+  const ex = EXAMPLES()[key];
   Object.assign(TRY, {hh: JSON.parse(JSON.stringify({...HH_DEFAULT, ...ex.household, label: ex.label})), members: JSON.parse(JSON.stringify(ex.members)), example: key, err: ""});
   trReset(`Loaded ${ex.label}`);
 }
@@ -309,6 +323,14 @@ function memberForm(p, i) {
     if (p.hb != null && p.hb < 11) c += fChk(i, "anaemia_evaluated", "Anaemia work-up recorded", p.anaemia_evaluated);
     if (p.age < 7) c += fChk(i, "preterm", "Born preterm", p.preterm) + fChk(i, "famhx_dev", "Family history of developmental disorder", p.famhx_dev) + fChk(i, "screen_time_high", "More than 2 h screen time a day", p.screen_time_high);
     body += c ? `<div class="tr-checks">${c}</div>` : "";
+  } else if (CRM) {
+    body += `<div class="cvfields">${fNum(i, "bmi", "BMI, kg/m²", p.bmi, 'min="12" max="70" step="0.1"')}${fNum(i, "sbp", "Systolic BP, mmHg (blank = not measured)", p.sbp, 'min="70" max="260" step="1"')}
+      ${fNum(i, "hba1c", "Last HbA1c, % (blank = none in 3 years)", p.hba1c, 'min="3" max="20" step="0.1"')}${fSel(i, "smoke", "Tobacco", p.smoke, [["none", "None"], ["cigarette", "Smokes"]])}</div>
+      <div class="tr-checks">${fChk(i, "htn", "Hypertension", p.htn)}${fChk(i, "bp_med", "On blood-pressure medication", p.bp_med)}${fChk(i, "t2d_known", "Known diabetes", p.t2d_known)}${fChk(i, "prediabetes_told", "Told prediabetes", p.prediabetes_told)}
+        ${fChk(i, "cvd", "Heart disease or stroke", p.cvd)}${fChk(i, "hf", "Heart failure", p.hf)}${fChk(i, "famhx_t2d_reported", "Parent or sibling with diabetes", p.famhx_t2d_reported)}${fChk(i, "active", "Physically active", p.active)}</div>
+      <div class="cvf">Kidneys<div class="cvfields">${fSel(i, "last_kidney_test", "Last eGFR and UACR test", bucketOf(p.last_kidney_test), BUCKET_LABEL, true)}
+        ${fNum(i, "egfr", "Last eGFR, mL/min/1.73 m²", p.egfr, 'min="3" max="150" step="1"')}${fNum(i, "uacr", "Last UACR, mg/g", p.uacr, 'min="0" max="5000" step="1"')}</div>
+        <div class="tr-checks">${fChk(i, "ckd_confirmed", "Chronic kidney disease confirmed", p.ckd_confirmed)}</div></div>`;
   } else {
     body += `<div class="cvfields">${fNum(i, "bmi", "BMI, kg/m²", p.bmi, 'min="12" max="70" step="0.1"')}${fNum(i, "hba1c", "Last HbA1c, % (blank = none in 3 years)", p.hba1c, 'min="3" max="20" step="0.1"')}
       ${fSel(i, "smoke", "Tobacco", p.smoke, [["none", "None"], ["cigarette", "Cigarettes"], ["shisha", "Shisha"], ["medwakh", "Medwakh"]], true)}</div>
@@ -333,19 +355,22 @@ function trEditor() {
     <div class="panel" style="display:grid;gap:12px">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:end">
         <h3 style="margin:0">1 · Test household</h3>
-        <div class="filters"><label>Start from<select id="tr-example">${Object.entries(TRY_EXAMPLES).map(([k, e]) => opt(k, TRY.example, e.label)).join("")}${opt("blank", TRY.example, "Empty household")}</select></label>
+        <div class="filters"><label>Start from<select id="tr-example">${Object.entries(EXAMPLES()).map(([k, e]) => opt(k, TRY.example, e.label)).join("")}${opt("blank", TRY.example, CRM ? "Empty record" : "Empty household")}</select></label>
           <button class="btn ghost" id="tr-import-btn" type="button">Import or edit JSON</button></div></div>
       ${TRY.importOpen ? `<div class="tr-import"><p class="small">Paste or edit a household as JSON, or load a <code>.json</code> file. It is read in this page only.</p>
         <textarea id="tr-json" rows="10" spellcheck="false" aria-label="Household JSON">${esc(exportJSON())}</textarea>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" id="tr-json-apply" type="button">Apply JSON</button>
           <label class="btn ghost" style="cursor:pointer">Load a file<input type="file" id="tr-file" accept=".json,application/json" hidden></label>
           <button class="btn ghost" id="tr-copy" type="button">Copy JSON</button><span class="small" id="tr-json-msg" role="status">${esc(TRY.err)}</span></div></div>` : ""}
+      ${CRM ? `<div class="cvfields"><label class="cvf">Clinic name<input type="text" data-m="hh" data-k="clinic" data-t="str" value="${esc(h.clinic || "Family Health Centre (demo)")}" maxlength="60"></label>
+        ${fSel("hh", "lang", "Preferred language", h.lang, Object.keys(CRM_LANGS))}${fNum("hh", "dist_km", "Distance to clinic, km", h.dist_km, 'min="0" max="200" step="1"')}</div>
+      <div class="tr-checks">${fChk("hh", "shift_work", "Works shifts", h.shift_work)}${fChk("hh", "interpreter", "Needs an interpreter", h.interpreter)}<label class="cvcheck small"><input type="checkbox" data-m="hh" data-k="group" data-t="sa" ${h.group === "South Asian" ? "checked" : ""}><span>South Asian ancestry (diabetes model)</span></label></div>` : `
       <div class="cvfields">
         ${fSel("hh", "region", "Region", h.region, ["Abu Dhabi City", "Al Ain", "Al Dhafra"])}${fSel("hh", "insurance", "Insurance", h.insurance, [["Thiqa", "Thiqa (IFHAS eligible)"], ["Enhanced", "Enhanced"], ["Basic", "Basic"]], true)}
         ${fSel("hh", "lang", "Preferred language", h.lang, Object.keys(LANGS))}${fSel("hh", "group", "Nationality group", h.group, ["Emirati", "Arab expat", "South Asian", "Filipino", "Western/other"])}
         ${fNum("hh", "dist_km", "Distance to clinic, km", h.dist_km, 'min="0" max="200" step="1"')}
         ${fSel("hh", "housing", "Housing", h.housing, [["villa", "Villa"], ["apartment", "Apartment"], ["labour accommodation", "Labour accommodation"]])}</div>
-      <div class="tr-checks">${fChk("hh", "shift_work", "Someone works shifts", h.shift_work)}${fChk("hh", "consang", "Parents are related (consanguinity)", h.consang)}</div>
+      <div class="tr-checks">${fChk("hh", "shift_work", "Someone works shifts", h.shift_work)}${fChk("hh", "consang", "Parents are related (consanguinity)", h.consang)}</div>`}
       <div class="cvf">Data choices made by the family<div class="consent">${[["family_link", "Family links"], ["social", "Home and work context"], ["outreach", "Invitations"]].map(([k, l]) =>
         `<label class="tog"><input type="checkbox" data-m="hh" data-k="${k}" data-t="consent" ${h.consent[k] ? "checked" : ""}>${l}</label>`).join("")}<span class="tog" style="opacity:.6" title="Genetic results need a consented test from the Emirati Genome Programme; test households have none."><input type="checkbox" disabled>Genetic results</span></div></div>
     </div>
@@ -365,6 +390,7 @@ function trSet(t) {
   else if (ty === "bool") o[k] = t.checked;
   else if (ty === "bucket") o[k] = t.checked ? "lt1" : null;
   else if (ty === "consent") o.consent[k] = t.checked;
+  else if (ty === "sa") o.group = t.checked ? "South Asian" : "Western/other";
   else if (ty === "list") { const v = +t.dataset.v, s = new Set(o[k] || []); t.checked ? s.add(v) : s.delete(v); o[k] = [...s].sort((a, b) => a - b); }
   else if (ty === "neglist") { const v = t.dataset.v, s = new Set(o[k] || []); t.checked ? s.delete(v) : s.add(v); o[k] = [...s]; }
   else o[k] = t.value;
@@ -372,11 +398,16 @@ function trSet(t) {
 
 /* ---------- findings ---------- */
 function trRisk(r) {
-  const s = r.score; if (!s) return "";
+  if (!CRM) return trRiskBox(r, r.score);
+  const st = r.p.age >= 18 ? kdigo(r.p.egfr, r.p.uacr) : null;
+  return trRiskBox(r, r.kscore) + trRiskBox(r, r.score) + (st && (st.abnormal || r.p.ckd_confirmed) ? `<div class="riskbox" style="display:block">${crmHeat(st)}</div>` : "");
+}
+function trRiskBox(r, s) {
+  if (!s) return "";
   if (!MODEL_GATE.ok) return `<div class="riskbox"><div class="small"><b>Rules only.</b> The risk model is switched off because it failed its validation gate; every guideline item above still stands.</div></div>`;
-  const m = M[s.model], top = Math.max(.6, s.hi * 1.15), X = v => Math.min(100, v / top * 100);
+  const m = s.model === "kidney" ? MK : M[s.model], top = Math.max(.6, s.hi * 1.15), X = v => Math.min(100, v / top * 100);
   const mx = Math.max(.3, ...s.factors.map(f => Math.abs(f[1])));
-  return `<div class="riskbox"><div><span class="eyebrow">${s.model === "adult" ? "3-year cardiometabolic risk" : "Developmental concern risk"}</span>
+  return `<div class="riskbox"><div><span class="eyebrow">${s.model === "kidney" ? "Chance of silent kidney disease now (eGFR < 60 or UACR ≥ 30)" : s.model === "adult" ? "3-year cardiometabolic risk" : "Developmental concern risk"}</span>
       <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><b style="font-family:var(--f-display);font-size:1.5rem" class="num">${pct(s.risk, 1)}</b>
         <span class="small muted num">90% interval ${pct(s.lo, 1)}–${pct(s.hi, 1)} · ×${s.rr.toFixed(1)} the average</span></div>
       <div class="rscale" aria-hidden="true"><span class="track"></span><span class="iv" style="left:${X(s.lo)}%;width:${X(s.hi) - X(s.lo)}%"></span><span class="avg" style="left:${X(m.prevalence)}%" title="Population average"></span><span class="pt" style="left:${X(s.risk)}%"></span></div>
@@ -389,6 +420,7 @@ function trRisk(r) {
 function factorText(l, k, x, p) {
   if (k === "age_per10") return `Age ${Math.floor(p.age)}`;
   if (k === "bmi_per5") return `BMI ${p.bmi}`;
+  if (k === "sbp_per10") return p.sbp != null ? `Systolic BP ${p.sbp}` : "Systolic BP not measured";
   return x ? l : `${l}: no`;
 }
 function gapWhen(g) {
@@ -397,13 +429,13 @@ function gapWhen(g) {
   return ` <span class="muted small">· late by ${g.days} days</span>`;
 }
 function trFindings(ev) {
-  const h = TRY.hh, rk = synRank(ev.priority), open = ev.members.reduce((s, r) => s + r.gaps.length, 0);
+  const h = TRY.hh, rk = CRM ? null : synRank(ev.priority), open = ev.members.reduce((s, r) => s + r.gaps.length, 0);
   const anyLow = ev.members.some(r => ["low", "insufficient data"].includes(r.confidence) && r.gaps.length);
   const sug = !h.consent.outreach ? ["No contact", "The family has turned invitations off. S.C.O.P.E never contacts them; a clinician can still see the gaps at a visit they book themselves."]
     : !open ? ["Nothing to do", "No guideline item is due and no risk-based pathway applies."]
     : anyLow ? ["Review before contact", "Some data are missing, so confidence is low. A nurse should check the record or call the family before any message is sent."]
     : ["Invite to one Family Health Day", `${open} item${open > 1 ? "s" : ""} for ${ev.members.filter(r => r.gaps.length).length} people, booked together.`];
-  const BAR = {"Preferred language not Arabic/English": "a language other than Arabic or English", "Distance to clinic": "distance to the clinic", "Shift work": "shift work",
+  const BAR = {"Preferred language not Arabic/English": CRM ? "needs an interpreter" : "a language other than Arabic or English", "Distance to clinic": "distance to the clinic", "Shift work": "shift work",
     "Previous missed appointments": "missed appointments before", "Child visit": "young children to bring along", "Social data not shared": "no home or work context shared, so timing is a guess"};
   const barriers = [...new Set(ev.members.flatMap(r => r.barriers.map(b => BAR[b[0]] || b[0])))].slice(0, 3);
   return `
@@ -413,7 +445,8 @@ function trFindings(ev) {
     <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
       <div class="kpi"><span class="v num">${open}</span><span class="l">open care gaps in the household</span></div>
       <div class="kpi"><span class="v num">${ev.priority.toFixed(1)}</span><span class="l">priority score (need × risk × barrier)</span></div>
-      <div class="kpi"><span class="v num">${h.consent.outreach && open ? "#" + fmt(rk.rank) : "–"}</span><span class="l">${h.consent.outreach && open ? `of ${fmt(rk.of)} households on this cycle's worklist${rk.rank <= rk.capacity ? ", inside the outreach budget" : ", below the cut for this cycle"}` : "not ranked"}</span></div></div>
+      ${CRM ? (() => { const ks = ev.members.map(r => r.kscore).filter(Boolean).sort((a, b) => b.risk - a.risk)[0];
+        return `<div class="kpi"><span class="v num">${ks ? pct(ks.risk, 0) : "–"}</span><span class="l">${ks ? `highest chance of silent kidney disease, ×${ks.rr.toFixed(1)} the average adult` : "no kidney score (confirmed CKD or model off)"}</span></div>`; })() : `<div class="kpi"><span class="v num">${h.consent.outreach && open ? "#" + fmt(rk.rank) : "–"}</span><span class="l">${h.consent.outreach && open ? `of ${fmt(rk.of)} households on this cycle's worklist${rk.rank <= rk.capacity ? ", inside the outreach budget" : ", below the cut for this cycle"}` : "not ranked"}</span></div>`}</div>
     ${barriers.length && h.consent.outreach && open ? `<p class="small"><b>What may stop them coming:</b> ${barriers.map(esc).join("; ")}. The invitation and the time slot adapt to this.</p>` : ""}
     ${ev.members.map(r => `<div class="member">
       <div class="mhead"><span class="nm">${esc(r.p.first || "Member")}</span><span class="small muted">${esc(ROLE[r.p.role] || r.p.role)} · ${ageTxt(r.p.age)} · chance of attending a standard invitation ${pct(r.p_attend)}</span></div>
@@ -436,30 +469,31 @@ function trFindings(ev) {
 /* ---------- invitation ---------- */
 function trInvitation(ev) {
   if (TRY.decision !== "approve" || !TRY.hh.consent.outreach) return `<div class="panel tr-locked"><h3>4 · Invitation in the family's language</h3><p class="small muted">${TRY.hh.consent.outreach ? "Opens when a person approves the invitation in step 3." : "The family turned invitations off."}</p></div>`;
-  const h = TRY.hh, lang = TRY.lang || LANGS[h.lang] || "en", li = LIDX7[lang], t = T[lang], rtl = ["ar", "ur"].includes(lang);
+  const h = TRY.hh, LG = CRM ? CRM_LANGS : LANGS, lang = TRY.lang || LG[h.lang] || "en", li = CRM ? ["en", "tr", "fr", "ar"].indexOf(lang) : LIDX7[lang], t = CRM ? CRM_T[lang] : T[lang], rtl = ["ar", "ur"].includes(lang);
+  const PL = CRM ? CRM_PLAIN : PLAIN7, LOC = CRM ? CRM_LOCALE : LOCALE;
   const aud = trAudience(h, TRY.members, ev), cp = trContact(TRY.members), clinic = trClinic(h), slot = trSlot(h, TRY.members, TRY.slotShift);
   const invited = ev.members.filter(r => r.gaps.length);
-  const text = fill(t[aud] || t.parent, {name: cp.first, n: invited.length, date: dateTxt(slot.date, LOCALE[lang]), time: slot.time, clinic: clinic.name});
-  const staff = clinic.staff.map(id => CLIN[id]).filter(Boolean);
+  const text = fill(t[aud] || t.parent, {name: cp.first, n: invited.length, date: dateTxt(slot.date, LOC[lang]), time: slot.time, clinic: clinic.name});
+  const staff = clinic.staff.map(staffOf).filter(Boolean);
   const concordant = staff.find(c => c.languages.includes(h.lang));
   const reply = TRY.reply;
   return `<div class="panel" style="display:grid;gap:14px">
     <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:end"><h3 style="margin:0">4 · Invitation in the family's language</h3>
-      <div class="filters"><label>Language<select id="tr-lang">${Object.entries(LANGS).map(([n, c]) => opt(c, lang, n)).join("")}</select></label></div></div>
+      <div class="filters"><label>Language<select id="tr-lang">${Object.entries(LG).map(([n, c]) => opt(c, lang, n)).join("")}</select></label></div></div>
     <div class="msg-grid">
       <div style="display:grid;gap:12px;align-content:start">
-        <div class="app-card hl"><span class="eyebrow">Inside the UAE PASS mini-app, after sign-in</span>
+        <div class="app-card hl"><span class="eyebrow">${CRM ? "Inside the clinic's secure patient portal, after sign-in" : "Inside the UAE PASS mini-app, after sign-in"}</span>
           <div class="lang-${lang}" dir="${rtl ? "rtl" : "ltr"}" lang="${lang}" style="display:grid;gap:8px">
             <p>${esc(text)}</p>
-            <b>${esc(PLANNED[lang])}</b>
-            <ul style="margin:0;padding-inline-start:18px">${invited.map(r => `<li>${esc(r.p.first)}: ${esc([...new Set(r.gaps.map(g => (PLAIN7[g.rule] || [g.item])[li] || PLAIN7[g.rule][0]))].join(" · "))}</li>`).join("")}</ul></div></div>
+            <b>${esc((CRM ? CRM_PLANNED : PLANNED)[lang])}</b>
+            <ul style="margin:0;padding-inline-start:18px">${invited.map(r => `<li>${esc(r.p.first)}: ${esc([...new Set(r.gaps.map(g => (PL[g.rule] || [g.item])[li] || (PL[g.rule] || [g.item])[0]))].join(" · "))}</li>`).join("")}</ul></div></div>
         <dl class="kv"><dt>Audience</dt><dd>${{parent: "Parent, for the whole family", elder: "Elder decision-maker", adult: "Adult, for themself", community: "Community clinic offer"}[aud]} · addressed to ${esc(cp.first)}</dd>
-          <dt>Where</dt><dd>${esc(clinic.name)}${concordant ? ` · ${esc(concordant.name)} speaks ${esc(h.lang)}` : ` · interpreter booked for ${esc(h.lang)}`}</dd>
+          <dt>Where</dt><dd>${esc(clinic.name)}${CRM ? "" : concordant ? ` · ${esc(concordant.name)} speaks ${esc(h.lang)}` : ` · interpreter booked for ${esc(h.lang)}`}</dd>
           <dt>When</dt><dd>${esc(dateTxt(slot.date))}, ${slot.time}</dd><dt>Why this time</dt><dd>${slot.why.map(esc).join("; ")}</dd>
-          <dt>Channel</dt><dd>WhatsApp notice with no health content; details only after UAE PASS sign-in</dd></dl>
-        <p class="tiny muted">Templates in seven languages were drafted for the prototype; ADPHC language services review every template before live use.</p></div>
-      <div class="phone"><div class="ph-top"><span class="av">AD</span><div><b style="font-size:.92rem">ADPHC Family Health</b><div style="font-size:.72rem;opacity:.8">Verified business account</div></div></div>
-        <div class="ph-body"><div class="bubble lang-${lang}" dir="${rtl ? "rtl" : "ltr"}" lang="${lang}">${esc(NOTICE[lang] || NOTICE.en)}\n<span class="chatlink">scope.adphc.ae/f/test</span><span class="ts">09:30</span></div>
+          <dt>Channel</dt><dd>${CRM ? "SMS or WhatsApp notice with no health content; details only in the clinic's patient portal" : "WhatsApp notice with no health content; details only after UAE PASS sign-in"}</dd></dl>
+        <p class="tiny muted">${CRM ? "Templates in English, Turkish, French and Arabic were drafted for the prototype; each health system's language services review them before live use." : "Templates in seven languages were drafted for the prototype; ADPHC language services review every template before live use."}</p></div>
+      <div class="phone"><div class="ph-top"><span class="av">${CRM ? "FH" : "AD"}</span><div><b style="font-size:.92rem">${CRM ? esc(clinic.name) : "ADPHC Family Health"}</b><div style="font-size:.72rem;opacity:.8">Verified business account</div></div></div>
+        <div class="ph-body"><div class="bubble lang-${lang}" dir="${rtl ? "rtl" : "ltr"}" lang="${lang}">${esc(CRM ? CRM_NOTICE[lang] : (NOTICE[lang] || NOTICE.en))}\n<span class="chatlink">${CRM ? "portal.clinic.example/p/test" : "scope.adphc.ae/f/test"}</span><span class="ts">09:30</span></div>
           ${reply == null ? `<div class="qr lang-${lang}" dir="${rtl ? "rtl" : "ltr"}">${t.opts.map((o, i) => `<button data-tr-r="${i}" type="button">${esc(o)}</button>`).join("")}</div>`
             : `<div class="reply" dir="${rtl ? "rtl" : "ltr"}">${esc(t.opts[reply])}</div><div class="bubble" style="font-size:.85rem">${["Booked. One visit for everyone. A reminder comes the day before.",
               "Another time was offered; the family picked the next free slot.", "Your family doctor's team will call within 2 working days.", "Done. You will get no more invitations. You can turn them back on in the app."][reply]}<span class="ts">09:31</span></div>`}
@@ -468,17 +502,19 @@ function trInvitation(ev) {
 }
 
 /* ---------- visit ---------- */
-const OUT_CLOSE = new Set(["Completed", "No concern", "Concern, monitor", "Referred", "Diagnosis confirmed"]);
+const OUT_CLOSE = new Set(["Completed", "No concern", "Concern, monitor", "Referred", "Diagnosis confirmed", "Done, result recorded", "Reviewed, care plan set", "Referred to nephrology"]);
 function trVisit(ev) {
   const booked = TRY.reply === 0 || TRY.reply === 1;
   if (TRY.signed) return trAfter();
   if (!booked) return `<div class="panel tr-locked"><h3>5 · The visit: the clinician records, the gaps close</h3><p class="small muted">Opens once the family confirms a time in step 4.</p></div>`;
-  const clinic = trClinic(TRY.hh), staff = clinic.staff.map(id => CLIN[id]).filter(Boolean);
+  const clinic = trClinic(TRY.hh), staff = clinic.staff.map(staffOf).filter(Boolean);
   const rows = ev.members.filter(r => r.gaps.length).map(r => {
     return `<div class="member"><div class="mhead"><span class="nm">${esc(r.p.first)}</span><span class="small muted">${ageTxt(r.p.age)}</span></div>
-      ${r.gaps.map(g => { const key = r.idx + "|" + g.rule + "|" + (g.visit ?? g.vax?.join(",") ?? (g.hbEval ? "hb" : "")); const list = g.rule === "VAX" ? OUTCOMES.IMM.map(x => x === "Partly completed" ? null : x).filter(Boolean) : OUTCOMES._;
+      ${r.gaps.map(g => { const key = r.idx + "|" + g.rule + "|" + (g.visit ?? g.vax?.join(",") ?? (g.hbEval ? "hb" : "")); const list = g.rule === "VAX" ? OUTCOMES.IMM.map(x => x === "Partly completed" ? null : x).filter(Boolean) : CRM && CRM_W[g.rule] ? CRM_OUTCOMES[g.rule] || CRM_OUTCOMES._ : OUTCOMES._;
         const extra = g.rule === "WCV-MCHAT-18" || g.rule === "WCV-MCHAT-24" ? `<input type="number" class="tr-meas" data-key="${r.idx}|mchat|${g.rule}" min="0" max="20" placeholder="Score 0–20" aria-label="M-CHAT-R score" value="${TRY.measures[r.idx + "|mchat|" + g.rule] ?? ""}">`
-          : g.rule === "IF-CORE" || g.rule === "DPP" ? `<input type="number" class="tr-meas" data-key="${r.idx}|hba1c" step="0.1" min="3" max="20" placeholder="HbA1c %" aria-label="HbA1c result" value="${TRY.measures[r.idx + "|hba1c"] ?? ""}">`
+          : ["CKD-TEST", "CKD-RISK", "CKD-CONFIRM"].includes(g.rule) ? `<input type="number" class="tr-meas" data-key="${r.idx}|egfr" min="3" max="150" placeholder="eGFR" aria-label="eGFR result" value="${TRY.measures[r.idx + "|egfr"] ?? ""}"><input type="number" class="tr-meas" data-key="${r.idx}|uacr" min="0" max="5000" placeholder="UACR mg/g" aria-label="UACR result" value="${TRY.measures[r.idx + "|uacr"] ?? ""}">`
+          : g.rule === "BP-CHECK" ? `<input type="number" class="tr-meas" data-key="${r.idx}|sbp" min="70" max="260" placeholder="Systolic mmHg" aria-label="Systolic blood pressure" value="${TRY.measures[r.idx + "|sbp"] ?? ""}">`
+          : g.rule === "IF-CORE" || g.rule === "DPP" || g.rule === "DM-SCREEN" ? `<input type="number" class="tr-meas" data-key="${r.idx}|hba1c" step="0.1" min="3" max="20" placeholder="HbA1c %" aria-label="HbA1c result" value="${TRY.measures[r.idx + "|hba1c"] ?? ""}">`
           : g.rule === "WCV-CBC-12" && !g.hbEval ? `<input type="number" class="tr-meas" data-key="${r.idx}|hb" step="0.1" min="3" max="20" placeholder="Hb g/dL" aria-label="Haemoglobin result" value="${TRY.measures[r.idx + "|hb"] ?? ""}">` : "";
         return `<div class="tr-vrow"><span class="small">${chip(g.status)} ${esc(g.item)}</span><span class="tr-vin"><select class="tr-out" data-key="${esc(key)}" aria-label="Outcome for ${esc(g.item)}"><option value="">Not recorded</option>${list.map(o => opt(o, TRY.outcomes[key] || "", o)).join("")}</select>${extra}</span></div>`; }).join("")}</div>`;
   }).join("");
@@ -514,6 +550,19 @@ function trApplyVisit(ev) {
         fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "718-7", display: "Hemoglobin [Mass/volume] in Blood"}]}, valueQuantity: {value: +hb, unit: "g/dL"}}); } } }
       else if (["WCV-HEAR", "WCV-VISION3", "WCV-BP", "WCV-ORAL"].includes(g.rule)) { const m = p.age * 12, pool = g.rule === "WCV-HEAR" ? [48, 60, 72] : g.rule === "WCV-ORAL" ? RK.wcv_ages.filter(v => v >= 12) : [36, 48, 60, 72];
         const v = [...pool].reverse().find(x => x <= m); if (v) p.wcv_attended = [...new Set([...(p.wcv_attended || []), v])].sort((a, b) => a - b); }
+      else if (["CKD-TEST", "CKD-RISK", "CKD-CONFIRM"].includes(g.rule)) {
+        const e = meas("egfr"), u = meas("uacr"), was = kdigo(p.egfr, p.uacr);
+        if (e != null && e !== "") p.egfr = +e; if (u != null && u !== "") p.uacr = +u;
+        p.last_kidney_test = date; if (g.rule === "CKD-RISK") p.ckd_risk_done = true;
+        const now = kdigo(p.egfr, p.uacr);
+        if (g.rule === "CKD-CONFIRM" && now && now.abnormal) p.ckd_confirmed = true;
+        if (e != null && e !== "") fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "98979-8", display: "eGFR (CKD-EPI 2021)"}]}, valueQuantity: {value: +e, unit: "mL/min/1.73m2"}});
+        if (u != null && u !== "") fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "9318-7", display: "Albumin/Creatinine [Mass Ratio] in Urine"}]}, valueQuantity: {value: +u, unit: "mg/g"}});
+        if (g.rule === "CKD-CONFIRM" && p.ckd_confirmed) fhirEntries.push({resourceType: "Condition", clinicalStatus: {text: "active"}, subject: {reference: ref}, code: {text: `Chronic kidney disease, KDIGO ${now.G || ""}${now.A || ""}`}});
+      }
+      else if (g.rule === "CKD-CARE") p.ckd_care_reviewed = true;
+      else if (g.rule === "DM-SCREEN") { const a1c = meas("hba1c"); p.dm_screen_done = true; if (a1c != null && a1c !== "") p.hba1c = +a1c; if (a1c != null && a1c !== "") fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "4548-4", display: "Hemoglobin A1c/Hemoglobin.total in Blood"}]}, valueQuantity: {value: +a1c, unit: "%"}}); }
+      else if (g.rule === "BP-CHECK") { const sb = meas("sbp"); if (sb != null && sb !== "") { p.sbp = +sb; fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "8480-6", display: "Systolic blood pressure"}]}, valueQuantity: {value: +sb, unit: "mm[Hg]"}}); } }
       else if (ADULT_KEY[g.rule]) { p[ADULT_KEY[g.rule]] = date; if (g.rule === "IF-CORE") { const a1c = meas("hba1c"); if (a1c != null && a1c !== "") p.hba1c = +a1c; } }
       else if (g.rule === "PATHWAY-GAP") p.last_employer_check = date;
       else if (g.rule === "DPP") { p.dpp_referred = true; const a1c = meas("hba1c"); if (a1c != null && a1c !== "") p.hba1c = +a1c; }
@@ -524,7 +573,7 @@ function trApplyVisit(ev) {
         fhirEntries.push({resourceType: "Observation", status: "final", subject: {reference: ref}, code: {coding: [{system: "http://loinc.org", code: "4548-4", display: "Hemoglobin A1c/Hemoglobin.total in Blood"}]}, valueQuantity: {value: +meas("hba1c"), unit: "%"}});
     });
   });
-  const clin = CLIN[TRY.clin] || CLIN[trClinic(TRY.hh).staff[0]];
+  const clin = staffOf(TRY.clin) || staffOf(trClinic(TRY.hh).staff[0]);
   const bundle = {resourceType: "Bundle", type: "transaction", entry: [{resourceType: "Encounter", status: "finished", class: {system: "http://terminology.hl7.org/CodeSystem/v3-ActCode", code: "AMB"},
     type: [{text: "Family Health Day"}], period: {start: date}, participant: [{individual: {display: clin.name}}], serviceProvider: {display: trClinic(TRY.hh).name}}, ...fhirEntries].map(resource => ({resource: JSON.parse(JSON.stringify(resource))}))};
   TRY.signed = {before, recorded, bundle, clin: clin.name, date};
@@ -543,16 +592,17 @@ function trAfter() {
       ${opened.map(g => `<li>${chip(g.status)}<span><b>New from this visit's results:</b> ${esc(g.item)}</span><span class="src">${esc(g.source)}${g.followup ? " · Next step: " + esc(g.followup) : ""}</span></li>`).join("")}
       ${still.map(g => `<li><span class="chip c-sys">Still open</span><span>${esc(g.item)}</span></li>`).join("")}</ul></div>`;
   }).join("");
-  const rk0 = synRank(b.priority), rk1 = synRank(a.priority), open0 = b.members.reduce((s, r) => s + r.gaps.length, 0), open1 = a.members.reduce((s, r) => s + r.gaps.length, 0);
+  const rk0 = CRM ? {rank: 0} : synRank(b.priority), rk1 = CRM ? {rank: 0} : synRank(a.priority), open0 = b.members.reduce((s, r) => s + r.gaps.length, 0), open1 = a.members.reduce((s, r) => s + r.gaps.length, 0);
   return `<div class="panel" style="display:grid;gap:12px">
     <h3 style="margin:0">5 · Visit signed: what changed</h3>
     <div class="alert resolved"><b>Signed</b><span>${esc(S.clin)} · ${esc(dateTxt(S.date))} · ${S.recorded.length} item${S.recorded.length === 1 ? "" : "s"} recorded. The household's record was updated and the rules ran again.</span></div>
     <div class="kpis" style="grid-template-columns:repeat(3,minmax(0,1fr))">
       <div class="kpi"><span class="v num">${open0} → ${open1}</span><span class="l">open care gaps</span></div>
       <div class="kpi"><span class="v num">${b.priority.toFixed(1)} → ${a.priority.toFixed(1)}</span><span class="l">priority score</span></div>
-      <div class="kpi"><span class="v num">${open1 ? "#" + fmt(rk1.rank) : "Off the list"}</span><span class="l">${open1 ? `worklist rank, was #${fmt(rk0.rank)}` : `was #${fmt(rk0.rank)}; nothing left to invite them for`}</span></div></div>
+      ${CRM ? (() => { const st = a.members.map(r => r.p.age >= 18 ? kdigo(r.p.egfr, r.p.uacr) : null).find(x => x && x.G); return `<div class="kpi"><span class="v num">${st ? (st.G || "") + (st.A || "") : "–"}</span><span class="l">${st ? "KDIGO category now on record" + (st.label ? ", " + st.label + " risk" : "") : "no kidney result recorded"}</span></div>`; })()
+        : `<div class="kpi"><span class="v num">${open1 ? "#" + fmt(rk1.rank) : "Off the list"}</span><span class="l">${open1 ? `worklist rank, was #${fmt(rk0.rank)}` : `was #${fmt(rk0.rank)}; nothing left to invite them for`}</span></div>`}</div>
     ${rows}
-    <details class="panel" style="box-shadow:none"><summary>FHIR R4 transaction sent to Malaffi (preview, pseudonymous)</summary><pre class="mono tr-pre">${esc(JSON.stringify(S.bundle, null, 1))}</pre></details>
+    <details class="panel" style="box-shadow:none"><summary>FHIR R4 transaction sent to ${CRM ? "the health record" : "Malaffi"} (preview, pseudonymous)</summary><pre class="mono tr-pre">${esc(JSON.stringify(S.bundle, null, 1))}</pre></details>
     <div><button class="btn ghost" id="tr-again" type="button">Plan the next visit for this household</button></div></div>`;
 }
 
@@ -572,11 +622,12 @@ function trUpdate(force) {
   TRY._ev = ev;
 }
 function renderTry() {
-  if (!TRY.hh) trLoad("family");
+  if (!TRY.hh) trLoad(CRM ? "htn" : "family");
   SYN_RANK = null;
   $("#v-try").innerHTML = `
-    <div style="display:grid;gap:8px"><span class="eyebrow">Try it · your own test household</span><h2>Enter a household, see who needs what and why, then close the gaps</h2>
-      <p class="lede">Start from an example or type your own: ages, visits, vaccines, results, insurance, language. S.C.O.P.E runs the same guideline rules and calibrated models as the console, in your browser. A person approves the invitation, the family answers in its own language, and the clinician's record closes the gaps. Nothing you enter is sent or stored; reloading the page clears it.</p></div>
+    <div style="display:grid;gap:8px">${CRM ? `<span class="eyebrow">Try it · your own test patient</span><h2>Enter a primary-care record, see the silent kidney and diabetes risk, then close the gaps</h2>
+      <p class="lede">Start from an example or type your own: age, blood pressure, BMI, diagnoses, last eGFR and UACR. S.C.O.P.E applies KDIGO 2024 and ADA rules and two calibrated models (silent kidney disease, cardiometabolic risk), in your browser.` : `<span class="eyebrow">Try it · your own test household</span><h2>Enter a household, see who needs what and why, then close the gaps</h2>
+      <p class="lede">Start from an example or type your own: ages, visits, vaccines, results, insurance, language. S.C.O.P.E runs the same guideline rules and calibrated models as the console, in your browser.`} A person approves the invitation, the family answers in its own language, and the clinician's record closes the gaps. Nothing you enter is sent or stored; reloading the page clears it.</p></div>
     <div class="tr-grid"><div id="tr-editor" class="tr-col"></div><div class="tr-col"><div id="tr-find" style="display:grid;gap:22px"></div></div></div>
     <div id="tr-inv"></div><div id="tr-visit"></div><div class="panel" id="tr-log"></div>`;
   trEditor(); trUpdate(true);
@@ -665,6 +716,10 @@ function aucChart(rows, lo = .6, hi = .9) {
 const COL = {"S.C.O.P.E model (frozen)": "var(--teal)", FINDRISC: "var(--amber)", "Age only": "var(--base)"};
 const SHORT = {"S.C.O.P.E model (frozen)": "S.C.O.P.E", FINDRISC: "FINDRISC", "Age only": "Age only"};
 function renderEvidence() {
+  renderEvidenceBase();
+  if (CRM) $("#v-evidence").insertAdjacentHTML("afterbegin", ckdEvidenceHTML());
+}
+function renderEvidenceBase() {
   const el = $("#v-evidence");
   if (!NH) { el.innerHTML = `<p class="muted">Validation results are not bundled in this build.</p>`; return; }
   const U = NH.undiagnosed_diabetes, Y = NH.dysglycaemia, F = NH.flow, K = Object.keys(COL), d = U.difference_scope_minus_findrisc;
