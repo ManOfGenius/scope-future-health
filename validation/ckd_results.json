@@ -1,0 +1,188 @@
+{
+ "data": "NHANES 2017-March 2020 pre-pandemic (CDC/NCHS), public-use files",
+ "outcome": "eGFR < 60 (CKD-EPI 2021) or UACR >= 30 mg/g, in adults not told of kidney disease",
+ "flow": {
+  "participants": 15560,
+  "aged_20_plus": 9232,
+  "not_told_kidney_disease": 8849,
+  "analysed": 6736
+ },
+ "everyone": {
+  "n": 6736,
+  "cases": 1073,
+  "weighted_prevalence": 0.12377678606172154,
+  "S.C.O.P.E kidney model": {
+   "auc": 0.7676789700674346,
+   "top10": 0.3253047013066794,
+   "top20": 0.5365462016431567,
+   "auc_ci": [
+    0.7525153235939788,
+    0.7826470473832244
+   ],
+   "auc_optimism_corrected": 0.7642447373032659
+  },
+  "SCORED (published)": {
+   "auc": 0.7387298452011527,
+   "top10": 0.2994811381901557,
+   "top20": 0.493296755629765,
+   "auc_ci": [
+    0.7270328916790748,
+    0.7494741640125627
+   ]
+  },
+  "Age only": {
+   "auc": 0.7071317358308429,
+   "top10": 0.2953359579646776,
+   "top20": 0.4646002253449756,
+   "auc_ci": [
+    0.6913677988213353,
+    0.7215669261553863
+   ]
+  }
+ },
+ "without_diabetes": {
+  "n": 5774,
+  "cases": 707,
+  "weighted_prevalence": 0.09653810250883081,
+  "S.C.O.P.E kidney model": {
+   "auc": 0.7372082354910462,
+   "top10": 0.3417259224737324,
+   "top20": 0.5268482313451511,
+   "auc_ci": [
+    0.7198612068349955,
+    0.756550774958929
+   ]
+  },
+  "SCORED (published)": {
+   "auc": 0.7184436579077278,
+   "top10": 0.312034953224539,
+   "top20": 0.48539982001596654,
+   "auc_ci": [
+    0.7028812802476497,
+    0.7342796640290794
+   ]
+  },
+  "Age only": {
+   "auc": 0.6937617016989475,
+   "top10": 0.3082548346839905,
+   "top20": 0.46337122953826454,
+   "auc_ci": [
+    0.6725273704245079,
+    0.7119796985065349
+   ]
+  }
+ },
+ "optimism": 0.0034342327641686743,
+ "guideline_rule": {
+  "fraction_tested": 0.37503333039360137,
+  "sensitivity": 0.6967672022085988,
+  "model_sensitivity_same_volume": 0.7389162776447559
+ },
+ "outside_guideline_groups": {
+  "share_of_all_cases": 0.3032327977914012,
+  "weighted_prevalence": 0.06005629254238755,
+  "n": 3778,
+  "cases": 275,
+  "model_auc": 0.6592400981438957,
+  "model_top20_capture": 0.35971231191989694,
+  "prevalence_in_model_top20": 0.10812725022889862,
+  "risk_cut_top20": 0.074
+ },
+ "components": {
+  "reduced_egfr_prevalence": 0.04210574616291871,
+  "albuminuria_prevalence": 0.09158011170933214
+ },
+ "by_group": {
+  "Mexican American": {
+   "n": 794,
+   "cases": 115,
+   "S.C.O.P.E kidney model": 0.727,
+   "SCORED (published)": 0.66,
+   "Age only": 0.642
+  },
+  "Other Hispanic": {
+   "n": 700,
+   "cases": 84,
+   "S.C.O.P.E kidney model": 0.735,
+   "SCORED (published)": 0.676,
+   "Age only": 0.66
+  },
+  "Non-Hispanic White": {
+   "n": 2418,
+   "cases": 402,
+   "S.C.O.P.E kidney model": 0.773,
+   "SCORED (published)": 0.754,
+   "Age only": 0.725
+  },
+  "Non-Hispanic Black": {
+   "n": 1705,
+   "cases": 318,
+   "S.C.O.P.E kidney model": 0.775,
+   "SCORED (published)": 0.762,
+   "Age only": 0.737
+  },
+  "Non-Hispanic Asian": {
+   "n": 796,
+   "cases": 95,
+   "S.C.O.P.E kidney model": 0.779,
+   "SCORED (published)": 0.744,
+   "Age only": 0.721
+  },
+  "Other or multiracial": {
+   "n": 323,
+   "cases": 59,
+   "S.C.O.P.E kidney model": 0.815,
+   "SCORED (published)": 0.749,
+   "Age only": 0.679
+  }
+ },
+ "calibration_by_decile": [
+  {
+   "predicted": 0.03790019677717469,
+   "observed": 0.01648040107558038
+  },
+  {
+   "predicted": 0.04562988066488391,
+   "observed": 0.04152533895835853
+  },
+  {
+   "predicted": 0.052285256452321856,
+   "observed": 0.058830781311689756
+  },
+  {
+   "predicted": 0.059643374061451815,
+   "observed": 0.07807777142080709
+  },
+  {
+   "predicted": 0.0725718403094379,
+   "observed": 0.044317319260817924
+  },
+  {
+   "predicted": 0.09708041832921412,
+   "observed": 0.11294776408648592
+  },
+  {
+   "predicted": 0.13137471665239256,
+   "observed": 0.14025396119356914
+  },
+  {
+   "predicted": 0.18820182692524415,
+   "observed": 0.22701027693041922
+  },
+  {
+   "predicted": 0.277743181321073,
+   "observed": 0.2746665193020269
+  },
+  {
+   "predicted": 0.46998387870236974,
+   "observed": 0.44579519939783957
+  }
+ ],
+ "notes": [
+  "Single measurement: NHANES has no confirmatory test at 3 months, so cases are laboratory evidence of CKD.",
+  "Developed and validated on the same survey; optimism-corrected by 200 bootstrap refits. External validation is pending.",
+  "SCORED is scored without anaemia, peripheral vascular disease and proteinuria, which a record without a kidney test does not hold.",
+  "Race is not a predictor; eGFR uses the race-free CKD-EPI 2021 equation.",
+  "Survey-weighted (WTMECPRP); 95% intervals from PSU-within-stratum bootstrap."
+ ]
+}

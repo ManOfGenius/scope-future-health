@@ -171,6 +171,8 @@ out_res = {"share_of_all_cases": float((w * y * out).sum() / (w * y).sum()),
            "prevalence_in_model_top20": None}
 o = np.argsort(-pop.s_model.values[out]); wo, yo = w[out][o], y[out][o]; kk = np.cumsum(wo) <= .2 * wo.sum()
 out_res["prevalence_in_model_top20"] = float((wo[kk] * yo[kk]).sum() / wo[kk].sum())
+CUT = round(float(pop.s_model.values[out][o][kk][-1]), 3)   # risk at the top-20% line outside the guideline groups
+out_res["risk_cut_top20"] = CUT
 
 GROUPS = {1: "Mexican American", 2: "Other Hispanic", 3: "Non-Hispanic White", 4: "Non-Hispanic Black", 6: "Non-Hispanic Asian", 7: "Other or multiracial"}
 by_group = {}
@@ -204,6 +206,7 @@ mdl = {"features": FEATS, "labels": [LABELS[f] for f in FEATS], "coef": [float(c
        "intercept": float(model.intercept_[0]), "means": [float(X[f].mean()) for f in FEATS],
        "prevalence": float((w * y).sum() / w.sum()), "boot": [[round(c, 4) for c in b] for b in boot_coefs],
        "centering": {"age": 50, "bmi": 28, "sbp": 125}, "source": "NHANES 2017-2020, developed by S.C.O.P.E"}
+mdl["cut"] = CUT
 (ROOT / "data" / "ckd_model.json").write_text(json.dumps(mdl))
 print(json.dumps({k: out_json[k] for k in ("flow", "optimism", "guideline_rule", "outside_guideline_groups", "components")}, indent=1))
 for lab, r in (("everyone", allp), ("without diabetes", nd)):
